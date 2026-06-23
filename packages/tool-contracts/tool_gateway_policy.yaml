@@ -1,0 +1,63 @@
+policy_version: 0.1
+principles:
+  - Agents never call external systems directly; all tool calls go through Tool Gateway.
+  - Tool requests are validated by schema, risk level, RBAC, and approval policy before execution.
+  - R3 and R4 actions are blocked or paused for human approval in MVP.
+
+risk_levels:
+  R0:
+    description: Read-only query with no sensitive data exposure beyond authorized context.
+    examples: [read_document, read_repository_metadata, read_ci_status]
+    approval: not_required
+    mvp_execution: automatic
+  R1:
+    description: Generate draft content without writing to external systems.
+    examples: [generate_prd_draft, generate_release_notes, write_artifact_to_internal_store]
+    approval: not_required
+    mvp_execution: automatic
+  R2:
+    description: Low-risk write in non-production or planning systems.
+    examples: [create_backlog_issue, create_draft_doc, comment_on_internal_issue]
+    approval: optional_by_policy
+    mvp_execution: automatic_if_policy_allows
+  R3:
+    description: Engineering write that can affect code, deployment, configuration, or team workflow.
+    examples: [create_pull_request, push_branch, trigger_staging_deploy, modify_feature_flag]
+    approval: required
+    mvp_execution: approval_request_only
+  R4:
+    description: Production, data, permissions, billing, deletion, or external-user impact.
+    examples: [production_deploy, delete_data, change_permissions, send_customer_notice, disable_service]
+    approval: mandatory
+    mvp_execution: blocked_or_approval_request_only
+
+connectors_v0:
+  docs_reader:
+    risk_level: R0
+    allowed_actions: [read_doc, search_docs]
+    required_params: [query_or_uri]
+  git_reader:
+    risk_level: R0
+    allowed_actions: [read_repo_tree, read_file, search_code]
+    required_params: [repo, ref]
+  artifact_writer:
+    risk_level: R1
+    allowed_actions: [write_artifact, update_artifact_status]
+    required_params: [application_id, artifact_type, content]
+  issue_creator:
+    risk_level: R2
+    allowed_actions: [create_issue, create_epic]
+    required_params: [project_key, title, body]
+  approval_requester:
+    risk_level: R2
+    allowed_actions: [create_approval]
+    required_params: [application_id, subject_type, subject_id, approval_type]
+
+tool_request_lifecycle:
+  - created
+  - validated
+  - waiting_approval_if_required
+  - approved_or_rejected
+  - executed_if_allowed
+  - audited
+  - linked_to_agent_run
