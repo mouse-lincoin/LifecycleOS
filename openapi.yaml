@@ -1,0 +1,425 @@
+openapi: 3.1.0
+info:
+  title: Agentic Application Lifecycle Platform MVP API
+  version: 0.1.0
+  description: MVP API contract for application lifecycle runs, artifacts, approvals, risks, and traces.
+servers:
+  - url: https://api.example.com
+    description: production placeholder
+  - url: http://localhost:8000
+    description: local development
+paths:
+  /applications:
+    post:
+      summary: Create an application record
+      operationId: createApplication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApplicationRequest'
+      responses:
+        '201':
+          description: Application created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+    get:
+      summary: List applications
+      operationId: listApplications
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Applications
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Application'
+  /applications/{application_id}:
+    get:
+      summary: Get application detail
+      operationId: getApplication
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+      responses:
+        '200':
+          description: Application detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationDetail'
+  /applications/{application_id}/lifecycle-runs:
+    post:
+      summary: Start an MVP lifecycle run
+      description: Starts the fixed MVP workflow from input requirement to review and approval package.
+      operationId: startLifecycleRun
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartLifecycleRunRequest'
+      responses:
+        '202':
+          description: Lifecycle run accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LifecycleRun'
+    get:
+      summary: List lifecycle runs for an application
+      operationId: listLifecycleRuns
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+      responses:
+        '200':
+          description: Lifecycle runs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LifecycleRun'
+  /lifecycle-runs/{run_id}:
+    get:
+      summary: Get lifecycle run status
+      operationId: getLifecycleRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Lifecycle run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LifecycleRunDetail'
+  /applications/{application_id}/artifacts:
+    get:
+      summary: List artifacts for an application
+      operationId: listArtifacts
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - in: query
+          name: artifact_type
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Artifacts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Artifact'
+  /artifacts/{artifact_id}:
+    get:
+      summary: Get artifact metadata and content reference
+      operationId: getArtifact
+      parameters:
+        - $ref: '#/components/parameters/ArtifactId'
+      responses:
+        '200':
+          description: Artifact
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactDetail'
+  /approvals:
+    get:
+      summary: List pending approvals
+      operationId: listApprovals
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [pending, approved, rejected, cancelled, expired]
+      responses:
+        '200':
+          description: Approvals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Approval'
+  /approvals/{approval_id}/approve:
+    post:
+      summary: Approve a pending approval
+      operationId: approve
+      parameters:
+        - $ref: '#/components/parameters/ApprovalId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionRequest'
+      responses:
+        '200':
+          description: Approval updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+  /approvals/{approval_id}/reject:
+    post:
+      summary: Reject a pending approval
+      operationId: reject
+      parameters:
+        - $ref: '#/components/parameters/ApprovalId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionRequest'
+      responses:
+        '200':
+          description: Approval updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+  /applications/{application_id}/risks:
+    get:
+      summary: List risks for an application
+      operationId: listRisks
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - in: query
+          name: status
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Risks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Risk'
+  /agent-runs/{agent_run_id}/trace:
+    get:
+      summary: Get trace summary for an agent run
+      operationId: getAgentRunTrace
+      parameters:
+        - in: path
+          name: agent_run_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Trace summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraceSummary'
+components:
+  parameters:
+    ApplicationId:
+      in: path
+      name: application_id
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RunId:
+      in: path
+      name: run_id
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ArtifactId:
+      in: path
+      name: artifact_id
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ApprovalId:
+      in: path
+      name: approval_id
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    CreateApplicationRequest:
+      type: object
+      required: [slug, name]
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string }
+        owners:
+          type: object
+          additionalProperties: true
+    Application:
+      type: object
+      required: [id, slug, name, status]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string }
+        status: { type: string }
+        owners: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ApplicationDetail:
+      allOf:
+        - $ref: '#/components/schemas/Application'
+        - type: object
+          properties:
+            lifecycle_record:
+              $ref: '#/components/schemas/LifecycleRecord'
+            latest_artifacts:
+              type: array
+              items:
+                $ref: '#/components/schemas/Artifact'
+    LifecycleRecord:
+      type: object
+      properties:
+        current_phase: { type: string }
+        status: { type: string }
+        context: { type: object, additionalProperties: true }
+    StartLifecycleRunRequest:
+      type: object
+      required: [input_text]
+      properties:
+        input_text: { type: string }
+        input_refs:
+          type: array
+          items:
+            type: string
+        workflow_name:
+          type: string
+          default: mvp_requirement_to_backlog
+    LifecycleRun:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        application_id: { type: string, format: uuid }
+        workflow_name: { type: string }
+        status: { type: string }
+        current_step: { type: string }
+        trace_id: { type: string }
+        created_at: { type: string, format: date-time }
+    LifecycleRunDetail:
+      allOf:
+        - $ref: '#/components/schemas/LifecycleRun'
+        - type: object
+          properties:
+            agent_runs:
+              type: array
+              items:
+                $ref: '#/components/schemas/AgentRun'
+            artifacts:
+              type: array
+              items:
+                $ref: '#/components/schemas/Artifact'
+            risks:
+              type: array
+              items:
+                $ref: '#/components/schemas/Risk'
+            approvals:
+              type: array
+              items:
+                $ref: '#/components/schemas/Approval'
+    AgentRun:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        agent_name: { type: string }
+        status: { type: string }
+        model: { type: string }
+        trace_id: { type: string }
+        output_summary: { type: string }
+    Artifact:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        artifact_type: { type: string }
+        version: { type: integer }
+        title: { type: string }
+        status: { type: string }
+        storage_uri: { type: string }
+        summary: { type: string }
+    ArtifactDetail:
+      allOf:
+        - $ref: '#/components/schemas/Artifact'
+        - type: object
+          properties:
+            metadata:
+              type: object
+              additionalProperties: true
+            content:
+              type: string
+              description: Optional inline content for small artifacts.
+    Approval:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        approval_type: { type: string }
+        risk_level: { type: string }
+        subject_type: { type: string }
+        subject_id: { type: string, format: uuid }
+        status: { type: string }
+        requested_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
+    DecisionRequest:
+      type: object
+      properties:
+        reason: { type: string }
+        decided_by: { type: string }
+    Risk:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        severity: { type: string }
+        risk_type: { type: string }
+        title: { type: string }
+        description: { type: string }
+        mitigation: { type: string }
+        status: { type: string }
+    TraceSummary:
+      type: object
+      properties:
+        trace_id: { type: string }
+        lifecycle_run_id: { type: string, format: uuid }
+        spans:
+          type: array
+          items:
+            type: object
+            additionalProperties: true

@@ -1,0 +1,39 @@
+agentic-lifecycle-platform/
+├── apps/
+│   ├── web-console/                  # Frontend UI: applications, lifecycle timeline, artifact viewer, approvals
+│   └── admin-console/                # Optional later: policy and agent registry management
+├── services/
+│   ├── lifecycle-api/                # FastAPI HTTP API, auth boundary, application/lifecycle resources
+│   │   ├── app/
+│   │   │   ├── api/
+│   │   │   ├── models/
+│   │   │   ├── schemas/
+│   │   │   ├── services/
+│   │   │   └── main.py
+│   │   └── alembic/
+│   ├── orchestrator-worker/          # Fixed MVP workflow and future dynamic orchestration
+│   ├── agent-runtime/                # Agent registry, prompt contracts, output validation
+│   ├── artifact-service/             # Artifact versioning, storage, checksums, rendering hooks
+│   ├── tool-gateway/                 # Tool policy, connector adapters, approval checks, audit events
+│   └── eval-service/                 # Human eval, automated schema checks, readiness scoring
+├── packages/
+│   ├── lifecycle-schemas/            # Shared Pydantic models / JSON schemas
+│   ├── prompt-contracts/             # Versioned agent prompt YAML files
+│   └── tool-contracts/               # Tool request schemas and risk policies
+├── integrations/
+│   ├── docs-reader/
+│   ├── git-reader/
+│   ├── issue-creator/
+│   └── report-writer/
+├── infra/
+│   ├── docker-compose.yml
+│   ├── k8s/
+│   └── terraform/
+├── tests/
+│   ├── e2e/
+│   ├── integration/
+│   └── contract/
+└── docs/
+    ├── architecture/
+    ├── implementation/
+    └── runbooks/
