@@ -12,6 +12,13 @@ class CreateApplicationRequest(BaseModel):
     owners: dict[str, Any] = Field(default_factory=dict)
 
 
+class UpdateApplicationRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    owners: dict[str, Any] | None = None
+    status: str | None = None
+
+
 class Application(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -30,6 +37,7 @@ class LifecycleRecord(BaseModel):
 
     current_phase: str
     status: str
+    phase_index: int | None = None
     context: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -120,11 +128,24 @@ class TraceSummary(BaseModel):
     spans: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class LifecycleTransition(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    from_phase: str | None = None
+    to_phase: str
+    gate_name: str
+    gate_result: dict[str, Any] = Field(default_factory=dict)
+    status: str
+    created_at: datetime
+
+
 class LifecycleRunDetail(LifecycleRun):
     agent_runs: list[AgentRun] = Field(default_factory=list)
     artifacts: list[Artifact] = Field(default_factory=list)
     risks: list[Risk] = Field(default_factory=list)
     approvals: list[Approval] = Field(default_factory=list)
+    transitions: list[LifecycleTransition] = Field(default_factory=list)
 
 
 class ItemsResponse(BaseModel):

@@ -2,39 +2,43 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
 from app.core.logging import lifecycle_run_id_var, trace_id_var
+from app.domain.phase_machine import (
+    ARTIFACT_TYPES,
+    MVP_PHASE_TRANSITIONS,
+    PhaseTransitionDef,
+    phase_index,
+)
 from app.models import (
     AgentRun,
     Application,
     Approval,
     ApprovalStatus,
     AppStatus,
-    Artifact,
-    ArtifactStatus,
     AuditEvent,
     LifecyclePhase,
     LifecycleRecord,
     LifecycleRun,
+    LifecycleTransition,
     Risk,
     RiskSeverity,
     RiskStatus,
     RunStatus,
 )
-from app.schemas import CreateApplicationRequest
+from app.schemas import CreateApplicationRequest, UpdateApplicationRequest
+from app.services.artifact_store import ArtifactStoreService
 from app.services.tool_gateway import ToolGatewayService
-
-settings = get_settings()
 
 
 class ApplicationService:
-    async def create(self, db: AsyncSession, payload: CreateApplicationRequest, created_by: str | None = None) -> Application:
+    async def create(
+        self, db: AsyncSession, payload: CreateApplicationRequest, created_by: str | None = None
+    ) -> Application:
         application = Application(
             slug=payload.slug,
             name=payload.name,
@@ -50,6 +54,7 @@ class ApplicationService:
             application_id=application.id,
             current_phase=LifecyclePhase.idea,
             status=RunStatus.queued,
+            phase_index=0,
         )
         db.add(lifecycle_record)
         db.add(
@@ -69,22 +74,56 @@ class ApplicationService:
         application.lifecycle_record = lifecycle_record
         return application
 
-    async def get(self, db: AsyncSession, application_id: UUID) -> Application | None:
-        result = await db.execute(select(Application).where(Application.id == application_id))
-        application = result.scalar_one_or_none()
+    async def update(
+        self,
+        db: AsyncSession,
+        application_id: UUID,
+        payload: UpdateApplicationRequest,
+        updated_by: str | None = None,
+    ) -> Application | None:
+        application = await self._get_base(db, application_id)
         if application is None:
             return None
+
+        if payload.name is not None:
+            application.name = payload.name
+        if payload.description is not None:
+            application.description = payload.description
+        if payload.owners is not None:
+            application.owners = payload.owners
+        if payload.status is not None:
+            application.status = AppStatus(payload.status)
+
+        application.updated_at = datetime.now(UTC)
+        db.add(
+            AuditEvent(
+                application_id=application.id,
+                actor_type="user",
+                actor_id=updated_by,
+                event_type="application.updated",
+                subject_type="application",
+                subject_id=application.id,
+                event=payload.model_dump(exclude_none=True),
+            )
+        )
+        await db.commit()
+        await db.refresh(application)
+        return application
+
+    async def get(self, db: AsyncSession, application_id: UUID) -> Application | None:
+        application = await self._get_base(db, application_id)
+        if application is None:
+            return None
+
         record_result = await db.execute(
             select(LifecycleRecord).where(LifecycleRecord.application_id == application_id)
         )
         application.lifecycle_record = record_result.scalar_one_or_none()
-        artifacts_result = await db.execute(
-            select(Artifact)
-            .where(Artifact.application_id == application_id)
-            .order_by(Artifact.created_at.desc())
-            .limit(5)
+
+        artifact_store = ArtifactStoreService()
+        application.latest_artifacts = await artifact_store.latest_by_types(  # type: ignore[attr-defined]
+            db, application_id, list(ARTIFACT_TYPES)
         )
-        application.latest_artifacts = list(artifacts_result.scalars().all())  # type: ignore[attr-defined]
         return application
 
     async def list(self, db: AsyncSession, status: str | None = None) -> list[Application]:
@@ -94,12 +133,27 @@ class ApplicationService:
         result = await db.execute(query)
         return list(result.scalars().all())
 
+    async def _get_base(self, db: AsyncSession, application_id: UUID) -> Application | None:
+        result = await db.execute(select(Application).where(Application.id == application_id))
+        return result.scalar_one_or_none()
 
-class DemoWorkflowService:
-    """Sprint 0 mock workflow: context read -> artifact write -> approval."""
+
+def _mock_artifact_content(transition: PhaseTransitionDef, input_text: str) -> str:
+    title = transition.artifact_type.replace("_", " ").title()
+    return (
+        f"# {title} v1\n\n"
+        f"## Source requirement\n{input_text}\n\n"
+        f"## Generated by\n{transition.agent_name}\n\n"
+        f"## Gate\n{transition.gate_name}\n"
+    )
+
+
+class LifecycleWorkflowService:
+    """Sprint 1 workflow: fixed MVP phase transitions with six artifacts."""
 
     def __init__(self) -> None:
         self.tool_gateway = ToolGatewayService()
+        self.artifact_store = ArtifactStoreService()
 
     async def start_run(
         self,
@@ -112,6 +166,14 @@ class DemoWorkflowService:
     ) -> LifecycleRun:
         trace_id = str(uuid4())
         trace_id_var.set(trace_id)
+
+        record = application.lifecycle_record
+        if record is None:
+            record_result = await db.execute(
+                select(LifecycleRecord).where(LifecycleRecord.application_id == application.id)
+            )
+            record = record_result.scalar_one_or_none()
+
         lifecycle_run = LifecycleRun(
             application_id=application.id,
             workflow_name=workflow_name,
@@ -119,7 +181,8 @@ class DemoWorkflowService:
             input_refs=input_refs,
             requested_by=requested_by,
             status=RunStatus.running,
-            current_step="prd_agent",
+            current_step=MVP_PHASE_TRANSITIONS[0].agent_name,
+            phase_from=LifecyclePhase.idea,
             trace_id=trace_id,
             started_at=datetime.now(UTC),
         )
@@ -127,76 +190,106 @@ class DemoWorkflowService:
         await db.flush()
         lifecycle_run_id_var.set(str(lifecycle_run.id))
 
-        agent_run = AgentRun(
-            lifecycle_run_id=lifecycle_run.id,
-            application_id=application.id,
-            agent_name="prd_agent",
-            status=RunStatus.running,
-            model="mock-v0",
-            trace_id=trace_id,
-            input_hash=hashlib.sha256(input_text.encode()).hexdigest(),
-            prompt_version="0.1",
-            started_at=datetime.now(UTC),
-        )
-        db.add(agent_run)
-        await db.flush()
+        if record:
+            record.status = RunStatus.running
+            record.context = {**record.context, "latest_run_id": str(lifecycle_run.id)}
 
-        await self.tool_gateway.execute_tool_request(
+        await self._record_transition(
             db,
+            lifecycle_run=lifecycle_run,
             application_id=application.id,
-            lifecycle_run_id=lifecycle_run.id,
-            agent_run_id=agent_run.id,
-            tool_name="docs_reader",
-            action="search_docs",
-            input_params={"query_or_uri": input_text[:120]},
-            requested_by=requested_by or "demo",
-        )
-
-        artifact_content = (
-            f"# PRD Draft (Mock)\n\n"
-            f"## Requirement\n{input_text}\n\n"
-            f"## Generated by\nprd_agent mock connector pipeline\n"
-        )
-        write_result = await self.tool_gateway.execute_tool_request(
-            db,
-            application_id=application.id,
-            lifecycle_run_id=lifecycle_run.id,
-            agent_run_id=agent_run.id,
-            tool_name="artifact_writer",
-            action="write_artifact",
-            input_params={
-                "application_id": str(application.id),
-                "artifact_type": "prd",
-                "content": artifact_content,
-            },
-            requested_by=requested_by or "demo",
-        )
-
-        storage_uri = self._store_artifact_locally(application.id, "prd", artifact_content)
-        artifact = Artifact(
-            application_id=application.id,
-            lifecycle_run_id=lifecycle_run.id,
-            agent_run_id=agent_run.id,
-            artifact_type="prd",
-            version=1,
-            title="PRD Draft v1",
-            status=ArtifactStatus.draft,
-            storage_uri=storage_uri,
-            checksum_sha256=hashlib.sha256(artifact_content.encode()).hexdigest(),
-            summary="Mock PRD generated via Sprint 0 demo workflow",
+            from_phase=LifecyclePhase.idea,
+            to_phase=LifecyclePhase.idea,
+            gate_name="run_started",
+            gate_result={"input_text_length": len(input_text)},
             created_by=requested_by,
         )
-        db.add(artifact)
+
+        for transition in MVP_PHASE_TRANSITIONS:
+            lifecycle_run.current_step = transition.agent_name
+            agent_run = AgentRun(
+                lifecycle_run_id=lifecycle_run.id,
+                application_id=application.id,
+                agent_name=transition.agent_name,
+                status=RunStatus.running,
+                model="mock-v1",
+                trace_id=trace_id,
+                input_hash=hashlib.sha256(input_text.encode()).hexdigest(),
+                prompt_version="0.1",
+                started_at=datetime.now(UTC),
+            )
+            db.add(agent_run)
+            await db.flush()
+
+            await self.tool_gateway.execute_tool_request(
+                db,
+                application_id=application.id,
+                lifecycle_run_id=lifecycle_run.id,
+                agent_run_id=agent_run.id,
+                tool_name="docs_reader",
+                action="search_docs",
+                input_params={"query_or_uri": input_text[:120]},
+                requested_by=requested_by or "workflow",
+            )
+
+            content = _mock_artifact_content(transition, input_text)
+            await self.tool_gateway.execute_tool_request(
+                db,
+                application_id=application.id,
+                lifecycle_run_id=lifecycle_run.id,
+                agent_run_id=agent_run.id,
+                tool_name="artifact_writer",
+                action="write_artifact",
+                input_params={
+                    "application_id": str(application.id),
+                    "artifact_type": transition.artifact_type,
+                    "content": content,
+                },
+                requested_by=requested_by or "workflow",
+            )
+
+            stored = await self.artifact_store.save(
+                db,
+                application_id=application.id,
+                artifact_type=transition.artifact_type,
+                content=content,
+                lifecycle_run_id=lifecycle_run.id,
+                agent_run_id=agent_run.id,
+                summary=f"Mock {transition.artifact_type} from {transition.agent_name}",
+                metadata={"gate_name": transition.gate_name, "agent_name": transition.agent_name},
+                created_by=requested_by,
+            )
+
+            agent_run.status = RunStatus.succeeded
+            agent_run.completed_at = datetime.now(UTC)
+            agent_run.output_summary = f"Generated {transition.artifact_type} v{stored.artifact.version}"
+
+            await self._record_transition(
+                db,
+                lifecycle_run=lifecycle_run,
+                application_id=application.id,
+                from_phase=transition.from_phase,
+                to_phase=transition.to_phase,
+                gate_name=transition.gate_name,
+                gate_result={"passed": True, "artifact_id": str(stored.artifact.id)},
+                created_by=transition.agent_name,
+            )
+
+            if record:
+                record.current_phase = transition.to_phase
+                record.phase_index = phase_index(transition.to_phase)
+
+            lifecycle_run.phase_from = transition.from_phase
+            lifecycle_run.phase_to = transition.to_phase
 
         risk = Risk(
             application_id=application.id,
             lifecycle_run_id=lifecycle_run.id,
-            source_agent_run_id=agent_run.id,
             severity=RiskSeverity.medium,
-            risk_type="scope_uncertainty",
-            title="Requirement scope not fully validated",
-            description="Mock review risk for Sprint 0 demo.",
-            mitigation="Run human review before backlog creation.",
+            risk_type="review_readiness",
+            title="Lifecycle package requires human review",
+            description="Mock review risk recorded at end of MVP workflow.",
+            mitigation="Complete approval queue review before backlog creation.",
             status=RiskStatus.open,
         )
         db.add(risk)
@@ -209,44 +302,33 @@ class DemoWorkflowService:
             subject_id=lifecycle_run.id,
             requested_by=requested_by,
             status=ApprovalStatus.pending,
-            request_payload={"summary": "Mock review package ready"},
+            request_payload={"artifact_types": list(ARTIFACT_TYPES)},
         )
         db.add(approval)
 
-        agent_run.status = RunStatus.succeeded
-        agent_run.completed_at = datetime.now(UTC)
-        agent_run.output_summary = "Generated mock PRD and queued review approval"
-
         lifecycle_run.status = RunStatus.waiting_approval
         lifecycle_run.current_step = "review_agent"
-        lifecycle_run.phase_to = LifecyclePhase.approved_backlog
 
-        if application.lifecycle_record:
-            application.lifecycle_record.current_phase = LifecyclePhase.requirement
-            application.lifecycle_record.status = RunStatus.waiting_approval
+        if record:
+            record.status = RunStatus.waiting_approval
+            record.current_phase = LifecyclePhase.approved_backlog
+            record.phase_index = phase_index(LifecyclePhase.approved_backlog)
 
         db.add(
             AuditEvent(
                 application_id=application.id,
                 actor_type="orchestrator",
-                actor_id="demo_workflow_v0",
+                actor_id="lifecycle_workflow_v1",
                 event_type="lifecycle_run.waiting_approval",
                 subject_type="lifecycle_run",
                 subject_id=lifecycle_run.id,
-                event={"trace_id": trace_id, "approval_pending": True},
+                event={"trace_id": trace_id, "artifact_count": len(ARTIFACT_TYPES)},
             )
         )
 
         await db.commit()
         await db.refresh(lifecycle_run)
         return lifecycle_run
-
-    def _store_artifact_locally(self, application_id: UUID, artifact_type: str, content: str) -> str:
-        base = Path(settings.artifact_storage_path) / str(application_id) / artifact_type / "v1"
-        base.mkdir(parents=True, exist_ok=True)
-        path = base / "content.md"
-        path.write_text(content, encoding="utf-8")
-        return str(path.resolve())
 
     async def get_run_detail(self, db: AsyncSession, run_id: UUID) -> LifecycleRun | None:
         result = await db.execute(select(LifecycleRun).where(LifecycleRun.id == run_id))
@@ -255,12 +337,54 @@ class DemoWorkflowService:
             return None
 
         agent_runs = await db.execute(select(AgentRun).where(AgentRun.lifecycle_run_id == run_id))
-        artifacts = await db.execute(select(Artifact).where(Artifact.lifecycle_run_id == run_id))
+        artifact_store = ArtifactStoreService()
+        artifacts = await artifact_store.list_by_application(db, run.application_id)
+        run_artifacts = [a for a in artifacts if a.lifecycle_run_id == run_id]
         risks = await db.execute(select(Risk).where(Risk.lifecycle_run_id == run_id))
         approvals = await db.execute(select(Approval).where(Approval.lifecycle_run_id == run_id))
+        transitions = await db.execute(
+            select(LifecycleTransition)
+            .where(LifecycleTransition.lifecycle_run_id == run_id)
+            .order_by(LifecycleTransition.created_at)
+        )
 
         run.agent_runs_list = list(agent_runs.scalars().all())  # type: ignore[attr-defined]
-        run.artifacts_list = list(artifacts.scalars().all())  # type: ignore[attr-defined]
+        run.artifacts_list = run_artifacts  # type: ignore[attr-defined]
         run.risks_list = list(risks.scalars().all())  # type: ignore[attr-defined]
         run.approvals_list = list(approvals.scalars().all())  # type: ignore[attr-defined]
+        run.transitions_list = list(transitions.scalars().all())  # type: ignore[attr-defined]
         return run
+
+    async def list_transitions(self, db: AsyncSession, application_id: UUID) -> list[LifecycleTransition]:
+        result = await db.execute(
+            select(LifecycleTransition)
+            .where(LifecycleTransition.application_id == application_id)
+            .order_by(LifecycleTransition.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def _record_transition(
+        self,
+        db: AsyncSession,
+        *,
+        lifecycle_run: LifecycleRun,
+        application_id: UUID,
+        from_phase: LifecyclePhase,
+        to_phase: LifecyclePhase,
+        gate_name: str,
+        gate_result: dict,
+        created_by: str | None,
+    ) -> LifecycleTransition:
+        transition = LifecycleTransition(
+            lifecycle_run_id=lifecycle_run.id,
+            application_id=application_id,
+            from_phase=from_phase,
+            to_phase=to_phase,
+            gate_name=gate_name,
+            gate_result=gate_result,
+            status=RunStatus.succeeded,
+            created_by=created_by,
+        )
+        db.add(transition)
+        await db.flush()
+        return transition
