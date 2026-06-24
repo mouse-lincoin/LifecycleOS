@@ -19,6 +19,17 @@ class UpdateApplicationRequest(BaseModel):
     status: str | None = None
 
 
+class AgentInfo(BaseModel):
+    name: str
+    lifecycle_phase: str
+    purpose: str
+    inputs: list[str]
+    output_artifact_type: str
+    quality_gate: list[str]
+    contract_version: str
+    system_prompt_preview: str
+
+
 class Application(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
