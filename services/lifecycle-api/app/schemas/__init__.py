@@ -185,12 +185,47 @@ class LifecycleTransition(BaseModel):
     created_at: datetime
 
 
+class SubmitEvalRequest(BaseModel):
+    metric_name: str
+    score: float = Field(ge=0.0, le=1.0)
+    notes: str | None = None
+    evaluator: str | None = None
+
+
+class EvalResultResponse(BaseModel):
+    id: UUID
+    metric_name: str
+    score: float | None = None
+    notes: str | None = None
+    evaluator: str
+    created_at: datetime
+
+
+class ReadinessSummary(BaseModel):
+    run_id: UUID
+    readiness_score: float | None = None
+    metrics_scored: int
+    metrics_required: int
+    complete: bool
+    evals: list[EvalResultResponse] = Field(default_factory=list)
+
+
+class RiskBlockingSummary(BaseModel):
+    application_id: UUID
+    lifecycle_run_id: UUID | None = None
+    blocking_count: int
+    blocks_approval: bool
+    risks: list[Risk] = Field(default_factory=list)
+
+
 class LifecycleRunDetail(LifecycleRun):
     agent_runs: list[AgentRun] = Field(default_factory=list)
     artifacts: list[Artifact] = Field(default_factory=list)
     risks: list[Risk] = Field(default_factory=list)
     approvals: list[Approval] = Field(default_factory=list)
     transitions: list[LifecycleTransition] = Field(default_factory=list)
+    readiness_score: float | None = None
+    eval_results: list[EvalResultResponse] = Field(default_factory=list)
 
 
 class ItemsResponse(BaseModel):

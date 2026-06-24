@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.models import (
     Approval,
     ApprovalStatus,
@@ -56,6 +57,22 @@ class ApprovalService:
             raise LookupError("approval not found")
         if approval.status != ApprovalStatus.pending:
             raise ValueError("approval is not pending")
+
+        if approval.approval_type == "lifecycle_review":
+            settings = get_settings()
+            if settings.block_approval_on_critical_risk:
+                from app.services.risk_service import RiskService
+
+                risk_service = RiskService(db)
+                blocking = await risk_service.get_blocking_risks(
+                    application_id=approval.application_id,
+                    lifecycle_run_id=approval.lifecycle_run_id,
+                )
+                if blocking:
+                    titles = ", ".join(r.title for r in blocking[:3])
+                    raise ValueError(
+                        f"approval blocked by {len(blocking)} open high/critical risk(s): {titles}"
+                    )
 
         approval.status = ApprovalStatus.approved
         approval.decided_at = datetime.now(UTC)

@@ -1,4 +1,4 @@
-.PHONY: install migrate api e2e e2e-sprint1 test demo
+.PHONY: install migrate api e2e e2e-sprint1 e2e-sprint2 e2e-sprint3 e2e-sprint4 test demo
 
 install:
 	pip install -e packages/lifecycle-schemas
@@ -21,6 +21,9 @@ e2e-sprint2:
 
 e2e-sprint3:
 	python3 tests/e2e/sprint3_workflow.py
+
+e2e-sprint4:
+	python3 tests/e2e/sprint4_workflow.py
 
 test:
 	python3 -m pytest tests/integration -q
