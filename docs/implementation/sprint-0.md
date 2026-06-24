@@ -83,6 +83,10 @@ docker compose -f infra/docker-compose.yml up --build
 - Structured JSON logging with `request_id` / `trace_id` propagation
 - First end-to-end demo (`tests/e2e/demo_workflow.py`)
 
+## Sprint 1
+
+See `docs/implementation/sprint-1.md` for lifecycle core and Artifact Store v0.
+
 ## Original spec package
 
 See root `README.md` for architecture documents, sprint backlog, and diagrams.

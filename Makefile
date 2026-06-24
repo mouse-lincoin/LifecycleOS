@@ -1,4 +1,4 @@
-.PHONY: install migrate api e2e demo
+.PHONY: install migrate api e2e e2e-sprint1 test demo
 
 install:
 	cd services/lifecycle-api && pip install -e ".[dev]"
@@ -10,6 +10,12 @@ api:
 	bash scripts/dev-api.sh
 
 e2e:
-	python tests/e2e/demo_workflow.py
+	python3 tests/e2e/demo_workflow.py
+
+e2e-sprint1:
+	python3 tests/e2e/sprint1_workflow.py
+
+test:
+	python3 -m pytest tests/integration -q
 
 demo: migrate api

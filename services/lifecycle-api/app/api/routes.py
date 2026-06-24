@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.domain.phase_machine import ARTIFACT_TYPES, MVP_PHASE_ORDER
 from app.schemas import (
     Application,
     ApplicationDetail,
@@ -16,20 +17,32 @@ from app.schemas import (
     LifecycleRecord,
     LifecycleRun,
     LifecycleRunDetail,
+    LifecycleTransition,
     Risk,
     StartLifecycleRunRequest,
     TraceSummary,
+    UpdateApplicationRequest,
 )
-from app.services.lifecycle import ApplicationService, DemoWorkflowService
+from app.services.artifact_store import ArtifactStoreService
+from app.services.lifecycle import ApplicationService, LifecycleWorkflowService
 
 router = APIRouter()
 app_service = ApplicationService()
-workflow_service = DemoWorkflowService()
+workflow_service = LifecycleWorkflowService()
+artifact_store = ArtifactStoreService()
 
 
 @router.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": "lifecycle-api", "version": "0.1.0"}
+
+
+@router.get("/lifecycle/phases")
+async def list_mvp_phases() -> dict:
+    return {
+        "phases": [phase.value for phase in MVP_PHASE_ORDER],
+        "artifact_types": list(ARTIFACT_TYPES),
+    }
 
 
 @router.post("/applications", response_model=Application, status_code=status.HTTP_201_CREATED)
@@ -68,6 +81,29 @@ async def get_application(application_id: UUID, db: AsyncSession = Depends(get_d
         lifecycle_record=lifecycle_record,
         latest_artifacts=latest_artifacts,
     )
+
+
+@router.patch("/applications/{application_id}", response_model=Application)
+async def update_application(
+    application_id: UUID,
+    payload: UpdateApplicationRequest,
+    db: AsyncSession = Depends(get_db),
+) -> Application:
+    application = await app_service.update(db, application_id, payload)
+    if application is None:
+        raise HTTPException(status_code=404, detail="application not found")
+    return Application.model_validate(application)
+
+
+@router.get("/applications/{application_id}/lifecycle-transitions", response_model=ItemsResponse)
+async def list_lifecycle_transitions(
+    application_id: UUID, db: AsyncSession = Depends(get_db)
+) -> ItemsResponse:
+    application = await app_service.get(db, application_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="application not found")
+    transitions = await workflow_service.list_transitions(db, application_id)
+    return ItemsResponse(items=[LifecycleTransition.model_validate(t) for t in transitions])
 
 
 @router.post(
@@ -123,6 +159,7 @@ async def get_lifecycle_run(run_id: UUID, db: AsyncSession = Depends(get_db)) ->
         artifacts=[Artifact.model_validate(item) for item in getattr(run, "artifacts_list", [])],
         risks=[Risk.model_validate(item) for item in getattr(run, "risks_list", [])],
         approvals=[Approval.model_validate(item) for item in getattr(run, "approvals_list", [])],
+        transitions=[LifecycleTransition.model_validate(item) for item in getattr(run, "transitions_list", [])],
     )
 
 
@@ -132,40 +169,20 @@ async def list_artifacts(
     artifact_type: str | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> ItemsResponse:
-    from sqlalchemy import select
-
-    from app.models import Artifact as ArtifactModel
-
-    query = select(ArtifactModel).where(ArtifactModel.application_id == application_id)
-    if artifact_type:
-        query = query.where(ArtifactModel.artifact_type == artifact_type)
-    result = await db.execute(query.order_by(ArtifactModel.created_at.desc()))
-    return ItemsResponse(items=[Artifact.model_validate(item) for item in result.scalars().all()])
+    items = await artifact_store.list_by_application(db, application_id, artifact_type)
+    return ItemsResponse(items=[Artifact.model_validate(item) for item in items])
 
 
 @router.get("/artifacts/{artifact_id}", response_model=ArtifactDetail)
 async def get_artifact(artifact_id: UUID, db: AsyncSession = Depends(get_db)) -> ArtifactDetail:
-    from pathlib import Path
-
-    from sqlalchemy import select
-
-    from app.models import Artifact as ArtifactModel
-
-    result = await db.execute(select(ArtifactModel).where(ArtifactModel.id == artifact_id))
-    artifact = result.scalar_one_or_none()
-    if artifact is None:
+    stored = await artifact_store.get_with_content(db, artifact_id)
+    if stored is None:
         raise HTTPException(status_code=404, detail="artifact not found")
 
-    content = None
-    storage_path = artifact.storage_uri.removeprefix("file://")
-    path = Path(storage_path)
-    if path.exists():
-        content = path.read_text(encoding="utf-8")
-
     return ArtifactDetail(
-        **Artifact.model_validate(artifact).model_dump(),
-        metadata=artifact.metadata_,
-        content=content,
+        **Artifact.model_validate(stored.artifact).model_dump(),
+        metadata=stored.metadata,
+        content=stored.content,
     )
 
 
