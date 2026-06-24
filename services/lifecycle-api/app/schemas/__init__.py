@@ -72,6 +72,7 @@ class LifecycleRun(BaseModel):
     status: str
     current_step: str | None = None
     trace_id: str | None = None
+    error_message: str | None = None
     created_at: datetime
 
 

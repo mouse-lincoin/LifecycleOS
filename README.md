@@ -1,8 +1,6 @@
 # LifecycleOS
 
-# Agentic Application Lifecycle Platform MVP Package
-
-This repository contains the MVP specification **and** the Sprint 0 implementation monorepo.
+Agentic Application Lifecycle Platform MVP — specification and implementation monorepo (Sprint 0–5).
 
 ## Specification files (repo root)
 
@@ -15,16 +13,27 @@ This repository contains the MVP specification **and** the Sprint 0 implementati
 - `sprint_backlog.md`: 90-day MVP backlog.
 - `repo_structure.txt`: proposed monorepo layout.
 
-## Implementation (Sprint 0)
-
-See `docs/implementation/sprint-0.md` for local setup, migration, API, mock connectors, and E2E demo.
-
-Quick start:
+## Quick start
 
 ```bash
 make install && make migrate && make api
-# in another terminal:
-make e2e
+# another terminal:
+make seed
+make e2e-sprint5   # pilot acceptance
 ```
 
-Recommended next step after Sprint 0: implement Sprint 1 (full Application / LifecycleRun / Artifact Store persistence).
+## Documentation
+
+| Audience | Guide |
+|----------|-------|
+| Operators / SRE | `docs/runbooks/operator-guide.md` |
+| Engineers | `docs/implementation/developer-guide.md` |
+| Product / reviewers | `docs/user-guide.md` |
+| Sprint delivery notes | `docs/implementation/sprint-{0..5}.md` |
+
+## Verification
+
+```bash
+make test          # integration tests (no live API)
+make pilot-check   # migrate + seed + sprint5 E2E (API must be running for E2E)
+```
