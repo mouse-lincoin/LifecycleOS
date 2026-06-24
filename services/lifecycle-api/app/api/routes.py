@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.domain.phase_machine import ARTIFACT_TYPES, MVP_PHASE_ORDER
 from app.schemas import (
+    AgentInfo,
     Application,
     ApplicationDetail,
     Approval,
@@ -23,6 +24,7 @@ from app.schemas import (
     TraceSummary,
     UpdateApplicationRequest,
 )
+from app.services.agent_registry import AgentRegistryService
 from app.services.artifact_store import ArtifactStoreService
 from app.services.lifecycle import ApplicationService, LifecycleWorkflowService
 
@@ -30,6 +32,7 @@ router = APIRouter()
 app_service = ApplicationService()
 workflow_service = LifecycleWorkflowService()
 artifact_store = ArtifactStoreService()
+agent_registry = AgentRegistryService()
 
 
 @router.get("/health")
@@ -43,6 +46,19 @@ async def list_mvp_phases() -> dict:
         "phases": [phase.value for phase in MVP_PHASE_ORDER],
         "artifact_types": list(ARTIFACT_TYPES),
     }
+
+
+@router.get("/agents", response_model=ItemsResponse)
+async def list_agents() -> ItemsResponse:
+    return ItemsResponse(items=agent_registry.list_agents())
+
+
+@router.get("/agents/{agent_name}", response_model=AgentInfo)
+async def get_agent(agent_name: str) -> AgentInfo:
+    agent = agent_registry.get_agent(agent_name)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="agent not found")
+    return agent
 
 
 @router.post("/applications", response_model=Application, status_code=status.HTTP_201_CREATED)
