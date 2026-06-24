@@ -10,6 +10,7 @@ from app.schemas import (
     Application,
     ApplicationDetail,
     Approval,
+    ApprovalDetail,
     Artifact,
     ArtifactDetail,
     CreateApplicationRequest,
@@ -21,18 +22,25 @@ from app.schemas import (
     LifecycleTransition,
     Risk,
     StartLifecycleRunRequest,
+    ToolRequestCreate,
+    ToolRequestResponse,
     TraceSummary,
     UpdateApplicationRequest,
 )
+from app.api.tool_helpers import tool_request_response
 from app.services.agent_registry import AgentRegistryService
+from app.services.approval_service import ApprovalService
 from app.services.artifact_store import ArtifactStoreService
 from app.services.lifecycle import ApplicationService, LifecycleWorkflowService
+from app.services.tool_gateway import ToolGatewayService
 
 router = APIRouter()
 app_service = ApplicationService()
 workflow_service = LifecycleWorkflowService()
 artifact_store = ArtifactStoreService()
 agent_registry = AgentRegistryService()
+approval_service = ApprovalService()
+tool_gateway = ToolGatewayService()
 
 
 @router.get("/health")
@@ -202,6 +210,33 @@ async def get_artifact(artifact_id: UUID, db: AsyncSession = Depends(get_db)) ->
     )
 
 
+@router.get("/approvals/{approval_id}", response_model=ApprovalDetail)
+async def get_approval(approval_id: UUID, db: AsyncSession = Depends(get_db)) -> ApprovalDetail:
+    approval, tool_request, lifecycle_run = await approval_service.get_detail(db, approval_id)
+    if approval is None:
+        raise HTTPException(status_code=404, detail="approval not found")
+
+    linked = tool_request_response(tool_request) if tool_request else None
+    run_status = None
+    if lifecycle_run:
+        run_status = (
+            lifecycle_run.status.value
+            if hasattr(lifecycle_run.status, "value")
+            else str(lifecycle_run.status)
+        )
+    return ApprovalDetail(
+        **Approval.model_validate(approval).model_dump(),
+        application_id=approval.application_id,
+        lifecycle_run_id=approval.lifecycle_run_id,
+        requested_by=approval.requested_by,
+        approver=approval.approver,
+        decision_reason=approval.decision_reason,
+        request_payload=approval.request_payload,
+        linked_tool_request=linked,
+        lifecycle_run_status=run_status,
+    )
+
+
 @router.get("/approvals", response_model=ItemsResponse)
 async def list_approvals(
     status_filter: str | None = Query(default=None, alias="status"),
@@ -225,37 +260,17 @@ async def approve(
     payload: DecisionRequest | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> Approval:
-    from datetime import UTC, datetime
-
-    from sqlalchemy import select
-
-    from app.models import Approval as ApprovalModel
-    from app.models import ApprovalStatus, AuditEvent
-
-    result = await db.execute(select(ApprovalModel).where(ApprovalModel.id == approval_id))
-    approval = result.scalar_one_or_none()
-    if approval is None:
-        raise HTTPException(status_code=404, detail="approval not found")
-    if approval.status != ApprovalStatus.pending:
-        raise HTTPException(status_code=409, detail="approval is not pending")
-
-    approval.status = ApprovalStatus.approved
-    approval.decided_at = datetime.now(UTC)
-    approval.approver = payload.decided_by if payload else None
-    approval.decision_reason = payload.reason if payload else None
-    db.add(
-        AuditEvent(
-            application_id=approval.application_id,
-            actor_type="user",
-            actor_id=approval.approver,
-            event_type="approval.approved",
-            subject_type="approval",
-            subject_id=approval.id,
-            event={"reason": approval.decision_reason},
+    try:
+        approval = await approval_service.approve(
+            db,
+            approval_id,
+            reason=payload.reason if payload else None,
+            decided_by=payload.decided_by if payload else None,
         )
-    )
-    await db.commit()
-    await db.refresh(approval)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="approval not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return Approval.model_validate(approval)
 
 
@@ -265,38 +280,55 @@ async def reject(
     payload: DecisionRequest | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> Approval:
-    from datetime import UTC, datetime
-
-    from sqlalchemy import select
-
-    from app.models import Approval as ApprovalModel
-    from app.models import ApprovalStatus, AuditEvent
-
-    result = await db.execute(select(ApprovalModel).where(ApprovalModel.id == approval_id))
-    approval = result.scalar_one_or_none()
-    if approval is None:
-        raise HTTPException(status_code=404, detail="approval not found")
-    if approval.status != ApprovalStatus.pending:
-        raise HTTPException(status_code=409, detail="approval is not pending")
-
-    approval.status = ApprovalStatus.rejected
-    approval.decided_at = datetime.now(UTC)
-    approval.approver = payload.decided_by if payload else None
-    approval.decision_reason = payload.reason if payload else None
-    db.add(
-        AuditEvent(
-            application_id=approval.application_id,
-            actor_type="user",
-            actor_id=approval.approver,
-            event_type="approval.rejected",
-            subject_type="approval",
-            subject_id=approval.id,
-            event={"reason": approval.decision_reason},
+    try:
+        approval = await approval_service.reject(
+            db,
+            approval_id,
+            reason=payload.reason if payload else None,
+            decided_by=payload.decided_by if payload else None,
         )
-    )
-    await db.commit()
-    await db.refresh(approval)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="approval not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return Approval.model_validate(approval)
+
+
+@router.post("/tool-requests", response_model=ToolRequestResponse, status_code=status.HTTP_202_ACCEPTED)
+async def create_tool_request(
+    payload: ToolRequestCreate,
+    db: AsyncSession = Depends(get_db),
+) -> ToolRequestResponse:
+    tool_request = await tool_gateway.execute_tool_request(
+        db,
+        application_id=payload.application_id,
+        lifecycle_run_id=payload.lifecycle_run_id,
+        agent_run_id=payload.agent_run_id,
+        tool_name=payload.tool_name,
+        action=payload.action,
+        input_params=payload.input_params,
+    )
+    return tool_request_response(tool_request)
+
+
+@router.get("/tool-requests", response_model=ItemsResponse)
+async def list_tool_requests(
+    application_id: UUID | None = None,
+    lifecycle_run_id: UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> ItemsResponse:
+    items = await tool_gateway.list_tool_requests(
+        db, application_id=application_id, lifecycle_run_id=lifecycle_run_id
+    )
+    return ItemsResponse(items=[tool_request_response(item) for item in items])
+
+
+@router.get("/tool-requests/{tool_request_id}", response_model=ToolRequestResponse)
+async def get_tool_request(tool_request_id: UUID, db: AsyncSession = Depends(get_db)) -> ToolRequestResponse:
+    tool_request = await tool_gateway.get_tool_request(db, tool_request_id)
+    if tool_request is None:
+        raise HTTPException(status_code=404, detail="tool request not found")
+    return tool_request_response(tool_request)
 
 
 @router.get("/applications/{application_id}/risks", response_model=ItemsResponse)

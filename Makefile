@@ -19,6 +19,9 @@ e2e-sprint1:
 e2e-sprint2:
 	python3 tests/e2e/sprint2_workflow.py
 
+e2e-sprint3:
+	python3 tests/e2e/sprint3_workflow.py
+
 test:
 	python3 -m pytest tests/integration -q
 

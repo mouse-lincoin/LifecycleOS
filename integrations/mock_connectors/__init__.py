@@ -100,10 +100,38 @@ class MockApprovalRequesterConnector:
         )
 
 
+class MockCiDeployerConnector:
+    name = "ci_deployer"
+
+    async def execute(self, action: str, params: dict[str, Any]) -> ConnectorResult:
+        if action != "trigger_staging_deploy":
+            return ConnectorResult(success=False, error=f"unsupported action: {action}")
+        return ConnectorResult(
+            success=True,
+            result_ref=f"mock://deploy/staging/{params.get('application_id')}",
+            payload={"environment": params.get("environment", "staging"), "status": "triggered"},
+        )
+
+
+class MockProductionOpsConnector:
+    name = "production_ops"
+
+    async def execute(self, action: str, params: dict[str, Any]) -> ConnectorResult:
+        if action != "production_deploy":
+            return ConnectorResult(success=False, error=f"unsupported action: {action}")
+        return ConnectorResult(
+            success=True,
+            result_ref=f"mock://deploy/production/{params.get('service')}",
+            payload={"service": params.get("service"), "status": "would_deploy"},
+        )
+
+
 CONNECTOR_REGISTRY: dict[str, Connector] = {
     "docs_reader": MockDocsReaderConnector(),
     "git_reader": MockGitReaderConnector(),
     "artifact_writer": MockArtifactWriterConnector(),
     "issue_creator": MockIssueCreatorConnector(),
     "approval_requester": MockApprovalRequesterConnector(),
+    "ci_deployer": MockCiDeployerConnector(),
+    "production_ops": MockProductionOpsConnector(),
 }
