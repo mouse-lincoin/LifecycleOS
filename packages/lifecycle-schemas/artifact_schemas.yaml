@@ -1,0 +1,131 @@
+schema_version: 0.1
+common_agent_output:
+  type: object
+  required:
+    - status
+    - lifecycle_phase
+    - artifact_type
+    - summary
+    - risks
+    - next_actions
+  properties:
+    status:
+      enum: [pass, warn, fail]
+    lifecycle_phase:
+      enum:
+        - idea
+        - requirement
+        - technical_design
+        - development_planning
+        - testing_planning
+        - release_planning
+        - approved_backlog
+    artifact_type:
+      type: string
+    title:
+      type: string
+    summary:
+      type: string
+      maxLength: 1200
+    assumptions:
+      type: array
+      items: { type: string }
+    decisions:
+      type: array
+      items:
+        type: object
+        required: [title, rationale]
+        properties:
+          id: { type: string }
+          title: { type: string }
+          rationale: { type: string }
+          alternatives: { type: array, items: { type: string } }
+    risks:
+      type: array
+      items:
+        type: object
+        required: [severity, type, title, mitigation]
+        properties:
+          severity: { enum: [low, medium, high, critical] }
+          type: { type: string }
+          title: { type: string }
+          description: { type: string }
+          mitigation: { type: string }
+          owner: { type: string }
+    evidence:
+      type: array
+      items:
+        type: object
+        properties:
+          source: { type: string }
+          quote_or_reference: { type: string }
+    next_actions:
+      type: array
+      items:
+        type: object
+        required: [action, owner]
+        properties:
+          action: { type: string }
+          owner: { type: string }
+          priority: { enum: [P0, P1, P2, P3] }
+    requires_approval:
+      type: boolean
+
+artifacts:
+  prd:
+    required_sections:
+      - background
+      - target_users
+      - problem_statement
+      - goals_and_non_goals
+      - user_stories
+      - acceptance_criteria
+      - scope
+      - risks
+      - open_questions
+  architecture_design:
+    required_sections:
+      - context
+      - requirements_mapping
+      - service_decomposition
+      - data_model
+      - api_design
+      - tool_integration
+      - security_and_permissions
+      - observability
+      - risks
+      - adrs
+  engineering_plan:
+    required_sections:
+      - milestones
+      - epics
+      - backlog_items
+      - dependencies
+      - estimates
+      - definition_of_done
+  test_plan:
+    required_sections:
+      - test_scope
+      - functional_cases
+      - negative_cases
+      - permission_cases
+      - integration_cases
+      - eval_cases
+      - exit_criteria
+  release_plan:
+    required_sections:
+      - release_scope
+      - environments
+      - rollout_strategy
+      - monitoring
+      - rollback_plan
+      - communication
+      - approval_checklist
+  review_summary:
+    required_sections:
+      - artifact_inventory
+      - readiness_score
+      - blocking_issues
+      - risks
+      - approval_recommendation
+      - next_actions

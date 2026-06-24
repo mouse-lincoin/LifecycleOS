@@ -1,0 +1,151 @@
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class CreateApplicationRequest(BaseModel):
+    slug: str
+    name: str
+    description: str | None = None
+    owners: dict[str, Any] = Field(default_factory=dict)
+
+
+class Application(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    slug: str
+    name: str
+    description: str | None = None
+    status: str
+    owners: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class LifecycleRecord(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    current_phase: str
+    status: str
+    context: dict[str, Any] = Field(default_factory=dict)
+
+
+class ApplicationDetail(Application):
+    lifecycle_record: LifecycleRecord | None = None
+    latest_artifacts: list["Artifact"] = Field(default_factory=list)
+
+
+class StartLifecycleRunRequest(BaseModel):
+    input_text: str
+    input_refs: list[str] = Field(default_factory=list)
+    workflow_name: str = "mvp_requirement_to_backlog"
+
+
+class LifecycleRun(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    application_id: UUID
+    workflow_name: str
+    status: str
+    current_step: str | None = None
+    trace_id: str | None = None
+    created_at: datetime
+
+
+class AgentRun(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    agent_name: str
+    status: str
+    model: str | None = None
+    trace_id: str | None = None
+    output_summary: str | None = None
+
+
+class Artifact(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    artifact_type: str
+    version: int
+    title: str
+    status: str
+    storage_uri: str
+    summary: str | None = None
+
+
+class ArtifactDetail(Artifact):
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    content: str | None = None
+
+
+class Approval(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    approval_type: str
+    risk_level: str
+    subject_type: str
+    subject_id: UUID | None = None
+    status: str
+    requested_at: datetime
+    decided_at: datetime | None = None
+
+
+class DecisionRequest(BaseModel):
+    reason: str | None = None
+    decided_by: str | None = None
+
+
+class Risk(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    severity: str
+    risk_type: str
+    title: str
+    description: str
+    mitigation: str | None = None
+    status: str
+
+
+class TraceSummary(BaseModel):
+    trace_id: str
+    lifecycle_run_id: UUID
+    spans: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class LifecycleRunDetail(LifecycleRun):
+    agent_runs: list[AgentRun] = Field(default_factory=list)
+    artifacts: list[Artifact] = Field(default_factory=list)
+    risks: list[Risk] = Field(default_factory=list)
+    approvals: list[Approval] = Field(default_factory=list)
+
+
+class ItemsResponse(BaseModel):
+    items: list[Any]
+
+
+class ToolRequestCreate(BaseModel):
+    application_id: UUID
+    lifecycle_run_id: UUID | None = None
+    agent_run_id: UUID | None = None
+    tool_name: str
+    action: str
+    input_params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolRequestResponse(BaseModel):
+    id: UUID
+    tool_name: str
+    action: str
+    risk_level: str
+    status: str
+    requires_approval: bool
+    result_ref: str | None = None
+    error_message: str | None = None

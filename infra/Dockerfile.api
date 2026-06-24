@@ -1,0 +1,18 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY services/lifecycle-api/pyproject.toml /app/services/lifecycle-api/
+COPY services/lifecycle-api/app /app/services/lifecycle-api/app
+COPY services/lifecycle-api/alembic /app/services/lifecycle-api/alembic
+COPY services/lifecycle-api/alembic.ini /app/services/lifecycle-api/
+COPY packages /app/packages
+COPY integrations /app/integrations
+COPY database_schema.sql /app/database_schema.sql
+
+RUN pip install --no-cache-dir /app/services/lifecycle-api
+
+WORKDIR /app/services/lifecycle-api
+ENV PYTHONPATH=/app/integrations/..:/app/services/lifecycle-api
+
+CMD alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000
