@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     artifact_storage_path: str = "./data/artifacts"
     log_level: str = "INFO"
     cors_origins: list[str] = ["http://localhost:3000"]
+    block_approval_on_critical_risk: bool = True
 
 
 @lru_cache

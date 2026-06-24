@@ -15,13 +15,17 @@ from app.schemas import (
     ArtifactDetail,
     CreateApplicationRequest,
     DecisionRequest,
+    EvalResultResponse,
     ItemsResponse,
     LifecycleRecord,
     LifecycleRun,
     LifecycleRunDetail,
     LifecycleTransition,
+    ReadinessSummary,
     Risk,
+    RiskBlockingSummary,
     StartLifecycleRunRequest,
+    SubmitEvalRequest,
     ToolRequestCreate,
     ToolRequestResponse,
     TraceSummary,
@@ -31,7 +35,9 @@ from app.api.tool_helpers import tool_request_response
 from app.services.agent_registry import AgentRegistryService
 from app.services.approval_service import ApprovalService
 from app.services.artifact_store import ArtifactStoreService
+from app.services.eval_service import EvalService
 from app.services.lifecycle import ApplicationService, LifecycleWorkflowService
+from app.services.risk_service import RiskService
 from app.services.tool_gateway import ToolGatewayService
 
 router = APIRouter()
@@ -177,6 +183,9 @@ async def get_lifecycle_run(run_id: UUID, db: AsyncSession = Depends(get_db)) ->
     if run is None:
         raise HTTPException(status_code=404, detail="lifecycle run not found")
 
+    eval_service = EvalService(db)
+    readiness = await eval_service.readiness_score(run_id)
+
     return LifecycleRunDetail(
         **LifecycleRun.model_validate(run).model_dump(),
         agent_runs=[AgentRun.model_validate(item) for item in getattr(run, "agent_runs_list", [])],
@@ -184,6 +193,75 @@ async def get_lifecycle_run(run_id: UUID, db: AsyncSession = Depends(get_db)) ->
         risks=[Risk.model_validate(item) for item in getattr(run, "risks_list", [])],
         approvals=[Approval.model_validate(item) for item in getattr(run, "approvals_list", [])],
         transitions=[LifecycleTransition.model_validate(item) for item in getattr(run, "transitions_list", [])],
+        readiness_score=readiness["readiness_score"],
+        eval_results=[EvalResultResponse(**item) for item in readiness["evals"]],
+    )
+
+
+@router.post(
+    "/lifecycle-runs/{run_id}/evals",
+    response_model=EvalResultResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_eval(
+    run_id: UUID,
+    payload: SubmitEvalRequest,
+    db: AsyncSession = Depends(get_db),
+) -> EvalResultResponse:
+    eval_service = EvalService(db)
+    try:
+        row = await eval_service.submit_eval(
+            run_id=run_id,
+            metric_name=payload.metric_name,
+            score=payload.score,
+            notes=payload.notes,
+            evaluator=payload.evaluator,
+        )
+    except LookupError:
+        raise HTTPException(status_code=404, detail="lifecycle run not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    serialized = EvalService._serialize(row)
+    return EvalResultResponse(
+        id=UUID(serialized["id"]),
+        metric_name=serialized["metric_name"],
+        score=serialized["score"],
+        notes=serialized["notes"],
+        evaluator=serialized["evaluator"],
+        created_at=row.created_at,
+    )
+
+
+@router.get("/lifecycle-runs/{run_id}/evals", response_model=ItemsResponse)
+async def list_evals(run_id: UUID, db: AsyncSession = Depends(get_db)) -> ItemsResponse:
+    eval_service = EvalService(db)
+    evals = await eval_service.list_evals(run_id)
+    items = [
+        EvalResultResponse(
+            id=row.id,
+            metric_name=row.metric_name,
+            score=float(row.score) if row.score is not None else None,
+            notes=(row.details or {}).get("notes") if isinstance(row.details, dict) else None,
+            evaluator=row.evaluator,
+            created_at=row.created_at,
+        )
+        for row in evals
+    ]
+    return ItemsResponse(items=items)
+
+
+@router.get("/lifecycle-runs/{run_id}/readiness", response_model=ReadinessSummary)
+async def get_readiness(run_id: UUID, db: AsyncSession = Depends(get_db)) -> ReadinessSummary:
+    eval_service = EvalService(db)
+    summary = await eval_service.readiness_score(run_id)
+    return ReadinessSummary(
+        run_id=UUID(summary["run_id"]),
+        readiness_score=summary["readiness_score"],
+        metrics_scored=summary["metrics_scored"],
+        metrics_required=summary["metrics_required"],
+        complete=summary["complete"],
+        evals=[EvalResultResponse(**item) for item in summary["evals"]],
     )
 
 
@@ -335,18 +413,41 @@ async def get_tool_request(tool_request_id: UUID, db: AsyncSession = Depends(get
 async def list_risks(
     application_id: UUID,
     status_filter: str | None = Query(default=None, alias="status"),
+    severity: str | None = None,
+    lifecycle_run_id: UUID | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> ItemsResponse:
-    from sqlalchemy import select
+    risk_service = RiskService(db)
+    items = await risk_service.list_risks(
+        application_id=application_id,
+        lifecycle_run_id=lifecycle_run_id,
+        severity=severity,
+        status=status_filter,
+    )
+    return ItemsResponse(items=[Risk.model_validate(item) for item in items])
 
-    from app.models import Risk as RiskModel
-    from app.models import RiskStatus
 
-    query = select(RiskModel).where(RiskModel.application_id == application_id)
-    if status_filter:
-        query = query.where(RiskModel.status == RiskStatus(status_filter))
-    result = await db.execute(query.order_by(RiskModel.created_at.desc()))
-    return ItemsResponse(items=[Risk.model_validate(item) for item in result.scalars().all()])
+@router.get(
+    "/applications/{application_id}/risks/blocking",
+    response_model=RiskBlockingSummary,
+)
+async def get_blocking_risks(
+    application_id: UUID,
+    lifecycle_run_id: UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> RiskBlockingSummary:
+    risk_service = RiskService(db)
+    blocking = await risk_service.get_blocking_risks(
+        application_id=application_id,
+        lifecycle_run_id=lifecycle_run_id,
+    )
+    return RiskBlockingSummary(
+        application_id=application_id,
+        lifecycle_run_id=lifecycle_run_id,
+        blocking_count=len(blocking),
+        blocks_approval=len(blocking) > 0,
+        risks=[Risk.model_validate(r) for r in blocking],
+    )
 
 
 @router.get("/agent-runs/{agent_run_id}/trace", response_model=TraceSummary)

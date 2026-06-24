@@ -4,14 +4,16 @@ const sections = [
   { href: "/", title: "应用列表", description: "查看与创建应用（占位）" },
   { href: "/lifecycle/demo", title: "生命周期详情", description: "运行状态、Agent Runs、Artifacts（占位）" },
   { href: "/artifacts", title: "Artifact Viewer", description: "交付物浏览（占位）" },
-  { href: "/approvals", title: "审批队列", description: "待审批项（占位）" },
+  { href: "/approvals", title: "审批队列", description: "待审批项与工具审批" },
+  { href: "/review", title: "Review 评分", description: "人工评分与 readiness score" },
+  { href: "/risks", title: "风险登记", description: "按 severity/status 查看风险" },
 ];
 
 export default function HomePage() {
   return (
     <div>
       <h1>LifecycleOS Web Console</h1>
-      <p>Sprint 0 前端骨架：应用列表、生命周期详情、Artifact Viewer、审批队列占位页。</p>
+      <p>Sprint 4 前端：Review 评分、风险登记、审批队列。</p>
       <div style={{ display: "grid", gap: "1rem", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
         {sections.map((section) => (
           <Link
