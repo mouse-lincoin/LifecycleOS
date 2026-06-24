@@ -49,3 +49,10 @@ class ToolPolicyLoader:
             "approval_request_only",
             "blocked_or_approval_request_only",
         }
+
+    def is_r4_blocked(self, risk_level: str) -> bool:
+        return risk_level == "R4"
+
+    def can_execute_after_approval(self, risk_level: str) -> bool:
+        """MVP: only R3 tool requests may execute after human approval."""
+        return risk_level == "R3"

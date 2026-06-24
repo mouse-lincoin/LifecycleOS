@@ -52,6 +52,14 @@ connectors_v0:
     risk_level: R2
     allowed_actions: [create_approval]
     required_params: [application_id, subject_type, subject_id, approval_type]
+  ci_deployer:
+    risk_level: R3
+    allowed_actions: [trigger_staging_deploy]
+    required_params: [application_id, environment]
+  production_ops:
+    risk_level: R4
+    allowed_actions: [production_deploy]
+    required_params: [application_id, service]
 
 tool_request_lifecycle:
   - created

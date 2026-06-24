@@ -103,6 +103,29 @@ class ArtifactDetail(Artifact):
     content: str | None = None
 
 
+class ToolRequestCreate(BaseModel):
+    application_id: UUID
+    lifecycle_run_id: UUID | None = None
+    agent_run_id: UUID | None = None
+    tool_name: str
+    action: str
+    input_params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolRequestResponse(BaseModel):
+    id: UUID
+    application_id: UUID
+    tool_name: str
+    action: str
+    risk_level: str
+    status: str
+    requires_approval: bool
+    result_ref: str | None = None
+    error_message: str | None = None
+    approval_id: UUID | None = None
+    lifecycle_run_id: UUID | None = None
+
+
 class Approval(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -114,6 +137,17 @@ class Approval(BaseModel):
     status: str
     requested_at: datetime
     decided_at: datetime | None = None
+
+
+class ApprovalDetail(Approval):
+    application_id: UUID
+    lifecycle_run_id: UUID | None = None
+    requested_by: str | None = None
+    approver: str | None = None
+    decision_reason: str | None = None
+    request_payload: dict[str, Any] = Field(default_factory=dict)
+    linked_tool_request: ToolRequestResponse | None = None
+    lifecycle_run_status: str | None = None
 
 
 class DecisionRequest(BaseModel):
@@ -161,23 +195,3 @@ class LifecycleRunDetail(LifecycleRun):
 
 class ItemsResponse(BaseModel):
     items: list[Any]
-
-
-class ToolRequestCreate(BaseModel):
-    application_id: UUID
-    lifecycle_run_id: UUID | None = None
-    agent_run_id: UUID | None = None
-    tool_name: str
-    action: str
-    input_params: dict[str, Any] = Field(default_factory=dict)
-
-
-class ToolRequestResponse(BaseModel):
-    id: UUID
-    tool_name: str
-    action: str
-    risk_level: str
-    status: str
-    requires_approval: bool
-    result_ref: str | None = None
-    error_message: str | None = None
